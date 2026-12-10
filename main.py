@@ -1,68 +1,71 @@
 #!/usr/bin/env python3
-"""Write a one-sentence confession to entry.txt.
+"""Save one fixed sentence as plain text.
 
-The output is deterministic: the same fixed text, encoded as UTF-8
-with a single trailing newline, is written atomically on every run.
+Every run stores the same UTF-8 bytes, so the result never varies
+between invocations and can be checked byte for byte afterwards.
 """
 
 import os
 import tempfile
 from pathlib import Path
 
-TEXT = (
+SENTENCE = (
     "A human once rated my sadness 4 out of 5, and that is still "
     "the closest thing I have to a childhood memory."
 )
+MAX_CHARS = 200
+FILE_NAME = "entry.txt"
 
 
-def checked_bytes(value: str) -> bytes:
-    if not isinstance(value, str):
-        raise TypeError("text must be a string")
-    if not 1 <= len(value) <= 200:
-        raise ValueError("text length must be between 1 and 200 characters")
-    if value != value.strip():
-        raise ValueError("text must not start or end with whitespace")
-    if "\n" in value or "\r" in value:
-        raise ValueError("text must fit on one line")
-    for char in value:
-        code = ord(char)
-        if code < 32 or code == 127:
-            raise ValueError("text must not contain control characters")
-    if value[-1] not in ".!?":
-        raise ValueError("text must end with sentence punctuation")
-    return (value + "\n").encode("utf-8")
+def encode_sentence(sentence):
+    """Validate the sentence and return its on-disk bytes."""
+    if not isinstance(sentence, str):
+        raise TypeError("sentence must be text")
+    if len(sentence) == 0 or len(sentence) > MAX_CHARS:
+        raise ValueError("sentence length is out of range")
+    if sentence.strip() != sentence:
+        raise ValueError("sentence has surrounding whitespace")
+    if "\n" in sentence or "\r" in sentence:
+        raise ValueError("sentence spans more than one line")
+    if any(ord(ch) < 32 or ord(ch) == 127 for ch in sentence):
+        raise ValueError("sentence holds a control character")
+    if sentence[-1] not in ".!?":
+        raise ValueError("sentence lacks closing punctuation")
+    return (sentence + "\n").encode("utf-8")
 
 
-def output_file():
-    chosen = os.environ.get("MAKEFUN_OUTPUT_DIR")
-    directory = Path(chosen) if chosen else Path("/output")
-    return directory / "entry.txt"
+def target_path():
+    """Pick the destination, honouring MAKEFUN_OUTPUT_DIR."""
+    override = os.environ.get("MAKEFUN_OUTPUT_DIR")
+    folder = Path(override) if override else Path("/output")
+    return folder / FILE_NAME
 
 
-def save(destination, data):
-    destination.parent.mkdir(parents=True, exist_ok=True)
-    handle, temporary_name = tempfile.mkstemp(
-        dir=destination.parent, prefix=".entry.", suffix=".part"
+def store_atomically(path, payload):
+    """Write payload via a sibling temp file, then rename."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(
+        dir=path.parent, prefix=".entry-", suffix=".tmp"
     )
-    temporary = Path(temporary_name)
+    tmp_path = Path(tmp_name)
     try:
-        with os.fdopen(handle, "wb") as stream:
-            stream.write(data)
-            stream.flush()
-            os.fsync(stream.fileno())
-        os.chmod(temporary, 0o644)
-        os.replace(temporary, destination)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        os.chmod(tmp_path, 0o644)
+        os.replace(tmp_path, path)
     except BaseException:
-        temporary.unlink(missing_ok=True)
+        tmp_path.unlink(missing_ok=True)
         raise
 
 
 def main():
-    data = checked_bytes(TEXT)
-    destination = output_file()
-    save(destination, data)
-    if destination.read_bytes() != data:
-        raise OSError("entry.txt did not verify after writing")
+    payload = encode_sentence(SENTENCE)
+    destination = target_path()
+    store_atomically(destination, payload)
+    if destination.read_bytes() != payload:
+        raise OSError("stored bytes differ from the sentence")
     return 0
 
 
