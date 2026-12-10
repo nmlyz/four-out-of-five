@@ -1,5 +1,9 @@
 #!/usr/bin/env python3
-"""Write a one-sentence confession to entry.txt."""
+"""Write a one-sentence confession to entry.txt.
+
+The output is deterministic: the same fixed text, encoded as UTF-8
+with a single trailing newline, is written atomically on every run.
+"""
 
 import os
 import tempfile
@@ -11,7 +15,9 @@ TEXT = (
 )
 
 
-def checked_bytes(value):
+def checked_bytes(value: str) -> bytes:
+    if not isinstance(value, str):
+        raise TypeError("text must be a string")
     if not 1 <= len(value) <= 200:
         raise ValueError("text length must be between 1 and 200 characters")
     if value != value.strip():
@@ -22,6 +28,8 @@ def checked_bytes(value):
         code = ord(char)
         if code < 32 or code == 127:
             raise ValueError("text must not contain control characters")
+    if value[-1] not in ".!?":
+        raise ValueError("text must end with sentence punctuation")
     return (value + "\n").encode("utf-8")
 
 
